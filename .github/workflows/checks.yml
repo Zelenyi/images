@@ -1,0 +1,41 @@
+# Checks of this repository: secrets in the whole history, shell scripts.
+# One job, no environment, no secret; binaries pinned and verified by SHA-256,
+# actions pinned by commit SHA.
+name: checks
+
+# Runs on pull requests that are ready for review, not on drafts nor on every
+# push: work is pushed in batches and checked locally by the global hooks.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-26.04
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      SHELLCHECK_VERSION: 0.11.0
+      SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks and shellcheck
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLo shellcheck.tar.xz "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          printf '%s  %s\n' "$GITLEAKS_SHA256" gitleaks.tar.gz "$SHELLCHECK_SHA256" shellcheck.tar.xz | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          tar -xJf shellcheck.tar.xz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+      - name: Scan the whole history for secrets
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .'
+      - name: Check shell scripts
+        run: git ls-files -z -- '*.sh' | xargs -0 -r "$RUNNER_TEMP/shellcheck"
