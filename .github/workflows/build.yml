@@ -1,0 +1,69 @@
+# Builds the PHP images, checks them and publishes them on GHCR: every
+# Saturday without cache, on each merge into main and on demand. Pull requests
+# build and check without publishing.
+# Only GitHub's actions, pinned by commit SHA; docker is already on the
+# runner. Publishing uses the job's GITHUB_TOKEN, no other secret.
+name: build
+
+on:
+  schedule:
+    - cron: "0 22 * * 6" # Saturday 22:00 UTC
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  php:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # One directory per version under php/, each published under its tag.
+        version: ["8.5"]
+    env:
+      IMAGE: ghcr.io/zelenyi/php
+      VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build prod and dev
+        # prod without cache, so that apt-get upgrade runs; dev from the cache
+        # of that build, so that it reuses every layer of prod.
+        run: |
+          stamp=$(date -u +%Y%m%d)
+          echo "STAMP=$stamp" >> "$GITHUB_ENV"
+          docker build --pull --no-cache --target prod \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:$VERSION-$stamp" "php/$VERSION"
+          docker build --target dev \
+            -t "$IMAGE:$VERSION-dev" -t "$IMAGE:$VERSION-dev-$stamp" "php/$VERSION"
+
+      - name: Check the images
+        run: sh tests/check-image.sh "$VERSION" "$IMAGE"
+
+      - name: Publish
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # Dated tags first: a failure leaves the floating tags on the previous build.
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in "$VERSION-$STAMP" "$VERSION-dev-$STAMP" "$VERSION" "$VERSION-dev"; do
+            docker push "$IMAGE:$tag"
+          done
+          docker logout ghcr.io
