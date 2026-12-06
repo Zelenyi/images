@@ -26,7 +26,7 @@ Une seule architecture : `linux/amd64`.
 
 ## Ce que l'image suppose
 
-- **Rechargement après chaque déploiement** : OPcache ne relit jamais les fichiers en production. Après une mise à jour du code, recharger PHP-FPM (`kill -USR2 1` dans le conteneur, ou `docker kill --signal USR2 <conteneur>`), ce qui vide le cache.
+- **Rechargement après chaque déploiement** : OPcache ne relit jamais les fichiers en production. Après une mise à jour du code, recharger PHP-FPM (`kill -USR2 1` dans le conteneur, par exemple `docker exec <conteneur> kill -USR2 1`), ce qui vide le cache. Jamais `docker kill --signal USR2` : Docker le compte comme un arrêt manuel, et `restart: unless-stopped` ne relance plus le conteneur au redémarrage suivant.
 - **Un compte par site** : l'image ne fixe pas l'utilisateur. Lancer chaque conteneur sous son propre compte (`user:` du fichier Compose), avec `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges` et un `tmpfs` sur `/tmp` (sessions, fichiers temporaires). FPM signale alors deux notices au démarrage (`'user' directive is ignored`), sans conséquence.
 - **Un serveur web devant** : il journalise les requêtes (celui de FPM est coupé) et ne transmet à FPM que les fichiers PHP, ce qui garde `/ping` hors d'atteinte.
 - **Réglages propres à un site** : monter un fichier `.ini` en lecture seule dans `/usr/local/etc/php/conf.d/`, nommé pour être lu après ceux de l'image (`zz-3-site.ini`).
